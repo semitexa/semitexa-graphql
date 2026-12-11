@@ -316,8 +316,10 @@ final class GraphqlOperationGate
 
     /**
      * The request's bootstrapper, asked once per payload class for the whole
-     * document ({@see RequestAuthMemo}). A re-run tick of a held-open
-     * subscription asks afresh: it is how a stream finds its caller gone.
+     * document ({@see RequestAuthMemo}), held against that Request object.
+     * A held-open subscription asks afresh on each tick: the tick rebuilds its
+     * Request from the live session (ReRunContext::rebuildRequest()), and the
+     * re-run mark skips the memo too. That is how a stream finds its caller gone.
      */
     private static function bootstrapper(ContainerInterface $container, RequestScopedContainer $scope, Request $request): ?AuthBootstrapperInterface
     {

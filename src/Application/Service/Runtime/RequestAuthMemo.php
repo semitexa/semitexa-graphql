@@ -24,6 +24,11 @@ use Semitexa\Core\Auth\AuthResult;
  * and the handler of this field reads the context. A refusal is kept too, and
  * thrown again: a thousand aliases with a bad token are one check of it.
  *
+ * So within one document a field sees the caller the first field of its class
+ * saw: a sign-out between two aliases does not refuse the second. A new
+ * request (and each re-run tick of a subscription, which rebuilds its
+ * request) asks again.
+ *
  * @internal Built by {@see GraphqlOperationGate} for one request.
  */
 final class RequestAuthMemo implements AuthBootstrapperInterface
@@ -48,8 +53,12 @@ final class RequestAuthMemo implements AuthBootstrapperInterface
             try {
                 return $this->outcomes[$key] = $this->bootstrapper->handle($payload, $mode);
             } catch (\Exception $refused) {
-                // An \Error is a defect, not an answer about the caller: not kept.
-                throw $this->outcomes[$key] = $refused;
+                // An \Error is a defect, and a cancelled coroutine is a caller
+                // who left: neither is an answer about the credentials.
+                if (!self::isCancellation($refused)) {
+                    $this->outcomes[$key] = $refused;
+                }
+                throw $refused;
             }
         }
 
@@ -66,6 +75,17 @@ final class RequestAuthMemo implements AuthBootstrapperInterface
     public function checks(): int
     {
         return count($this->outcomes);
+    }
+
+    private static function isCancellation(\Throwable $e): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof \Swoole\Coroutine\CanceledException) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function restore(?AuthResult $outcome): void
