@@ -101,6 +101,45 @@ final class GraphqlOperationAccessTest extends TestCase
         self::assertSame(1, AccessHandlerFixture::$calls);
     }
 
+    /**
+     * The gate asked the bootstrapper again for every root field: one document
+     * of aliases was as many credential checks (a session read, a token lookup,
+     * a password hash) for one request.
+     */
+    public function test_one_document_checks_the_credentials_once_per_payload_class(): void
+    {
+        $this->signInAsUser();
+
+        $result = $this->query('{ a: protectedThing(id: "1") { id } b: protectedThing(id: "2") { id } c: protectedThing(id: "3") { id } }');
+
+        self::assertSame([], $result->errors);
+        self::assertSame(3, AccessHandlerFixture::$calls);
+        self::assertSame(1, $this->harness->credentialChecks);
+    }
+
+    public function test_a_refused_caller_is_checked_once_and_refused_on_every_alias(): void
+    {
+        $result = $this->query('{ a: protectedThing(id: "1") { id } b: protectedThing(id: "2") { id } c: protectedThing(id: "3") { id } }');
+
+        self::assertCount(3, $result->errors);
+        foreach ($result->errors as $error) {
+            self::assertSame('UNAUTHENTICATED', AccessHarness::error($error)['code']);
+        }
+        self::assertSame(0, AccessHandlerFixture::$calls);
+        self::assertSame(1, $this->harness->credentialChecks);
+    }
+
+    /** A handler may answer by the payload it is given, so each class is asked once, not the first one for all. */
+    public function test_fields_of_two_payload_classes_ask_once_each(): void
+    {
+        $this->signInAsUser();
+        $this->harness->grantedPermissions = ['reports.read'];
+
+        $this->query('{ a: protectedThing(id: "1") { id } b: permissionThing(id: "2") { id } c: protectedThing(id: "3") { id } d: permissionThing(id: "4") { id } }');
+
+        self::assertSame(2, $this->harness->credentialChecks);
+    }
+
     /** The guest is refused before a setter sees an argument: no validation answer to probe with. */
     public function test_a_guest_is_refused_before_the_arguments_are_hydrated(): void
     {

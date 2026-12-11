@@ -65,6 +65,9 @@ final class AccessHarness
     /** What the request's credentials resolve to; null is a guest. */
     public ?AuthResult $authenticatesAs = null;
 
+    /** How many times the bootstrapper was asked who the caller is. */
+    public int $credentialChecks = 0;
+
     /** @var list<string> */
     public array $grantedPermissions = [];
 
@@ -238,6 +241,8 @@ final class AccessHarness
 
             public function handle(object $payload, AuthenticationMode $mode = AuthenticationMode::Mandatory): AuthResult
             {
+                $this->harness->credentialChecks++;
+
                 return $this->harness->authenticatesAs ?? AuthResult::failed('no credentials');
             }
         };
