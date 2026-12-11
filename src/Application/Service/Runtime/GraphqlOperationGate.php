@@ -15,6 +15,7 @@ use Semitexa\Core\Attribute\RequiresSignedUrl;
 use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Core\Auth\AuthBootstrapperFactoryInterface;
 use Semitexa\Core\Auth\AuthBootstrapperInterface;
+use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Auth\PayloadAccessType;
 use Semitexa\Core\Container\RequestScopedContainer;
 use Semitexa\Core\Contract\RouteMetadataResolverInterface;
@@ -97,6 +98,9 @@ final class GraphqlOperationGate
 
     /** Coroutine-local mark of a re-run tick, set by {@see duringReRun()}. */
     private const RE_RUN_KEY = '__semitexa_graphql_operation_gate_re_run';
+
+    /** Coroutine-local: the request whose caller {@see RequestAuthMemo} holds, and the memo. */
+    private const AUTH_MEMO_KEY = '__semitexa_graphql_operation_gate_auth_memo';
 
     /** @var array<class-string, array{public: bool, requirements: list<string>}> */
     private static array $declared = [];
@@ -281,10 +285,7 @@ final class GraphqlOperationGate
             }
         }
 
-        $factory = $container->has(AuthBootstrapperFactoryInterface::class)
-            ? $container->get(AuthBootstrapperFactoryInterface::class)
-            : null;
-        $bootstrapper = $factory instanceof AuthBootstrapperFactoryInterface ? $factory->create($container, $scope) : null;
+        $bootstrapper = self::bootstrapper($container, $scope, $request);
 
         $gate = $container->has(PreHydrationAuthGateInterface::class)
             ? $container->get(PreHydrationAuthGateInterface::class)
@@ -311,6 +312,36 @@ final class GraphqlOperationGate
             'route' => $route,
             'bootstrapper' => $bootstrapper,
         ];
+    }
+
+    /**
+     * The request's bootstrapper, asked once per payload class for the whole
+     * document ({@see RequestAuthMemo}), held against that Request object.
+     * A held-open subscription asks afresh on each tick: the tick rebuilds its
+     * Request from the live session (ReRunContext::rebuildRequest()), and the
+     * re-run mark skips the memo too. That is how a stream finds its caller gone.
+     */
+    private static function bootstrapper(ContainerInterface $container, RequestScopedContainer $scope, Request $request): ?AuthBootstrapperInterface
+    {
+        $held = CoroutineLocal::get(self::AUTH_MEMO_KEY);
+        $reRun = CoroutineLocal::get(self::RE_RUN_KEY) === true;
+        if (!$reRun && is_array($held) && ($held['request'] ?? null) === $request && ($held['memo'] ?? null) instanceof RequestAuthMemo) {
+            return $held['memo'];
+        }
+
+        $factory = $container->has(AuthBootstrapperFactoryInterface::class)
+            ? $container->get(AuthBootstrapperFactoryInterface::class)
+            : null;
+        $bootstrapper = $factory instanceof AuthBootstrapperFactoryInterface ? $factory->create($container, $scope) : null;
+        if ($bootstrapper === null || $reRun) {
+            return $bootstrapper;
+        }
+
+        $context = $container->has(AuthContextInterface::class) ? $container->get(AuthContextInterface::class) : null;
+        $memo = new RequestAuthMemo($bootstrapper, $context instanceof AuthContextInterface ? $context : null);
+        CoroutineLocal::set(self::AUTH_MEMO_KEY, ['request' => $request, 'memo' => $memo]);
+
+        return $memo;
     }
 
     /**
