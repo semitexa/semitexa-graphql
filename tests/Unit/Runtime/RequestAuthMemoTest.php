@@ -41,13 +41,16 @@ final class RequestAuthMemoTest extends TestCase
     {
         $bootstrapper = new MemoBootstrapperDouble(null, [], new \RuntimeException('bad token'));
         $memo = new RequestAuthMemo($bootstrapper, null);
+        $refused = 0;
         for ($i = 0; $i < 3; $i++) {
             try {
                 $memo->handle(new \stdClass());
-                self::fail('refused');
-            } catch (\RuntimeException) {
+            } catch (\RuntimeException $e) {
+                self::assertSame('bad token', $e->getMessage());
+                $refused++;
             }
         }
+        self::assertSame(3, $refused, 'every call is refused');
         self::assertSame(1, $bootstrapper->asked);
 
         $broken = new MemoBootstrapperDouble(null, [], new \TypeError('a bug'));
