@@ -52,12 +52,15 @@ final class RequestAuthMemoTest extends TestCase
 
         $broken = new MemoBootstrapperDouble(null, [], new \TypeError('a bug'));
         $memo = new RequestAuthMemo($broken, null);
+        $thrown = 0;
         for ($i = 0; $i < 2; $i++) {
             try {
                 $memo->handle(new \stdClass());
             } catch (\TypeError) {
+                $thrown++;
             }
         }
+        self::assertSame(2, $thrown, 'the defect reaches the caller each time');
         self::assertSame(2, $broken->asked);
     }
 }
